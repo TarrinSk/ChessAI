@@ -42,7 +42,9 @@ def game(g):
         test = g["end_time"] >= TEST_FROM
         pg = chess.pgn.read_game(io.StringIO(g["pgn"]))
         b = pg.board()
-        X, Y, H, P, L, F = [], [], [], [], [], []
+        res = g["white" if white else "black"]["result"]
+        R = 1 if res == "win" else (0 if res in ("agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient") else -1)
+        X, Y, H, P, L, F, U, Q = [], [], [], [], [], [], [], []
         hist, k = [], 0
         for i, m in enumerate(pg.mainline_moves()):
             if (b.turn == chess.WHITE) == white and i >= 2:
@@ -50,10 +52,11 @@ def game(g):
                 X.append(enc(b)); Y.append(idx(m, us)); P.append(k); k += 1
                 h = [idx(mm, us if j % 2 == 0 else not us) for j, mm in enumerate(reversed(hist[-8:]))]
                 H.append((h + [4096] * 8)[:8])
+                F.append(b.fen()); U.append(m.uci()); Q.append(hist[-1].uci() if hist else "")
                 if test:
-                    L.append([idx(mm, us) for mm in b.legal_moves]); F.append(b.fen())
+                    L.append([idx(mm, us) for mm in b.legal_moves])
             hist.append(m); b.push(m)
-        return test, X, Y, H, P, L, F
+        return test, X, Y, H, P, L, F, U, Q, R
     except Exception:
         return None
 
@@ -69,8 +72,13 @@ if __name__ == "__main__":
                             X=np.concatenate([np.array(r[1]) for r in rs]),
                             Y=np.concatenate([np.array(r[2]) for r in rs]).astype(np.int16),
                             H=np.concatenate([np.array(r[3]) for r in rs]).astype(np.int16),
-                            P=np.concatenate([np.array(r[4]) for r in rs]))
+                            P=np.concatenate([np.array(r[4]) for r in rs]),
+                            R=np.concatenate([np.full(len(r[1]), r[9], np.int8) for r in rs]))
+        fen = [f for r in rs for f in r[6]]; uci = [u for r in rs for u in r[7]]; last = [q for r in rs for q in r[8]]
         if test:
-            json.dump({"legal": [l for r in rs for l in r[5]], "fen": [f for r in rs for f in r[6]]},
-                      open("data/test_meta.json", "w"))
+            json.dump({"legal": [l for r in rs for l in r[5]], "fen": fen, "uci": uci, "last": last}, open("data/test_meta.json", "w"))
+        else:  # a sample of training positions with their FENs, for the feature-based villagers
+            P = np.concatenate([np.array(r[4]) for r in rs]); rng = np.random.default_rng(1)
+            pick = rng.choice(np.where(P >= 5)[0], min(12000, int((P >= 5).sum())), replace=False).tolist()
+            json.dump({"idx": pick, "fen": [fen[i] for i in pick], "uci": [uci[i] for i in pick], "last": [last[i] for i in pick]}, open("data/train_meta.json", "w"))
         print(name, sum(len(r[1]) for r in rs), "positions from", len(rs), "games")

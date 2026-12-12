@@ -3,11 +3,11 @@ name: Village training
 on:
   workflow_dispatch:
     inputs:
-      models:
-        description: "Villagers to train (comma-separated): mlp,grid,cnn,cnn_big,former,former_hist"
-        default: "mlp,grid,cnn,cnn_big,former,former_hist"
+      villagers:
+        description: "Comma-separated. Networks: mlp,grid,cnn,cnn_big,former,former_hist,nca,goodday  Features: irl,irl_engine,kan_add,kan_deep,pso,ga,es  Memory: hopfield,hdc  Other: irl_deep"
+        default: "nca,goodday,irl,irl_engine,kan_add,kan_deep,pso,ga,es,hopfield,hdc,irl_deep"
       minutes:
-        description: "Training minutes per villager (max ~330)"
+        description: "Training minutes for each network villager (max ~330)"
         default: "150"
       test_days:
         description: "Most recent days held out as the test set"
@@ -28,39 +28,55 @@ jobs:
       - run: python village/prep.py MrTazz16
         env: { TEST_DAYS: "${{ inputs.test_days }}" }
       - uses: actions/upload-artifact@v4
-        with: { name: data, path: "data/*.npz\ndata/test_meta.json", retention-days: 7 }
+        with: { name: data, path: "data/*.npz\ndata/*_meta.json", retention-days: 7 }
 
   plan:
     runs-on: ubuntu-latest
     outputs:
-      models: ${{ steps.m.outputs.models }}
+      nets: ${{ steps.p.outputs.nets }}
+      feats: ${{ steps.p.outputs.feats }}
+      mems: ${{ steps.p.outputs.mems }}
+      irl_deep: ${{ steps.p.outputs.irl_deep }}
     steps:
-      - id: m
-        run: echo "models=$(echo '${{ inputs.models }}' | python3 -c 'import sys,json;print(json.dumps([m.strip() for m in sys.stdin.read().split(",") if m.strip()]))')" >> "$GITHUB_OUTPUT"
+      - id: p
+        shell: python
+        run: |
+          import json, os
+          v = [x.strip() for x in """${{ inputs.villagers }}""".split(",") if x.strip()]
+          groups = {"nets": ["mlp", "grid", "cnn", "cnn_big", "former", "former_hist", "nca", "goodday"],
+                    "feats": ["irl", "irl_engine", "kan_add", "kan_deep", "pso", "ga", "es"], "mems": ["hopfield", "hdc"]}
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              for g, names in groups.items():
+                  f.write(f"{g}={json.dumps([x for x in v if x in names] or ['none'])}\n")
+              f.write(f"irl_deep={'yes' if 'irl_deep' in v else 'no'}\n")
 
-  train:
+  nets:
     needs: [data, plan]
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        model: ${{ fromJSON(needs.plan.outputs.models) }}
+    strategy: { fail-fast: false, matrix: { model: "${{ fromJSON(needs.plan.outputs.nets) }}" } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - if: matrix.model != 'none'
+        uses: actions/checkout@v4
+      - if: matrix.model != 'none'
+        uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
-      - uses: actions/download-artifact@v4
+      - if: matrix.model != 'none'
+        run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - if: matrix.model != 'none'
+        uses: actions/download-artifact@v4
         with: { name: data, path: data }
-      - run: nproc && python village/train.py --model ${{ matrix.model }} --minutes ${{ inputs.minutes }}
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - if: matrix.model != 'none'
+        run: python village/train.py --model ${{ matrix.model }} --minutes ${{ inputs.minutes }}
+      - if: always() && matrix.model != 'none'
+        uses: actions/upload-artifact@v4
         with: { name: "villager-${{ matrix.model }}", path: "${{ matrix.model }}.json\n${{ matrix.model }}.pt", retention-days: 30 }
 
-  stockfish:
-    needs: [data]
+  features:
+    needs: [data, plan]
+    if: needs.plan.outputs.feats != '["none"]'
     runs-on: ubuntu-latest
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,12 +84,66 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install chess numpy
       - uses: actions/download-artifact@v4
         with: { name: data, path: data }
-      - run: python village/stockfish_baseline.py /usr/games/stockfish
+      - run: python village/features.py /usr/games/stockfish
+        env: { N_TRAIN: "8000", N_TEST: "2000", SF_DEPTH: "8" }
       - uses: actions/upload-artifact@v4
-        with: { name: villager-stockfish, path: stockfish_d10.json }
+        with: { name: features, path: "data/features.npz\ndata/features_meta.json", retention-days: 7 }
+
+  feats:
+    needs: [features, plan]
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { algo: "${{ fromJSON(needs.plan.outputs.feats) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: features, path: data }
+      - run: python village/feature_villagers.py --algo ${{ matrix.algo }} --iters 400
+      - uses: actions/upload-artifact@v4
+        with: { name: "villager-${{ matrix.algo }}", path: "${{ matrix.algo }}.json" }
+
+  mems:
+    needs: [data, plan]
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { algo: "${{ fromJSON(needs.plan.outputs.mems) }}" } }
+    steps:
+      - if: matrix.algo != 'none'
+        uses: actions/checkout@v4
+      - if: matrix.algo != 'none'
+        uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - if: matrix.algo != 'none'
+        run: pip install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - if: matrix.algo != 'none'
+        uses: actions/download-artifact@v4
+        with: { name: data, path: data }
+      - if: matrix.algo != 'none'
+        run: python village/memory_villagers.py --algo ${{ matrix.algo }} --memory 250000
+      - if: matrix.algo != 'none'
+        uses: actions/upload-artifact@v4
+        with: { name: "villager-${{ matrix.algo }}", path: "${{ matrix.algo }}.json" }
+
+  irl_deep:
+    needs: [data, plan]
+    if: needs.plan.outputs.irl_deep == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: data, path: data }
+      - run: python village/irl_deep.py --minutes ${{ inputs.minutes }} --n_train 8000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: villager-irl_deep, path: irl_deep.json }
 
   report:
-    needs: [train, stockfish]
+    needs: [nets, feats, mems, irl_deep]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -81,11 +151,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { pattern: "villager-*", path: incoming, merge-multiple: true }
       - run: |
-          mkdir -p results
-          cp incoming/*.json results/ 2>/dev/null || true
-          python3 village/leaderboard.py
           git config user.name "village-bot"
           git config user.email "village-bot@users.noreply.github.com"
-          git add results
-          git commit -m "Village results $(date -u +%F)" || echo "nothing to commit"
-          git push
+          for i in 1 2 3; do
+            git pull --rebase -q origin main
+            mkdir -p results && cp incoming/*.json results/ 2>/dev/null || true
+            python3 village/leaderboard.py
+            git add results && (git commit -qm "Village results $(date -u +%F)" || true)
+            git push -q origin HEAD:main && break || sleep 5
+          done
