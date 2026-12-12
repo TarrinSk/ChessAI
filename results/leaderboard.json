@@ -1,0 +1,81 @@
+[
+ {
+  "name": "former",
+  "params": 573056,
+  "steps": 6636,
+  "epochs": 6.4,
+  "minutes": 150.0,
+  "threads": 4,
+  "top1": 0.41851802580816816,
+  "exp": 0.29427923172319825,
+  "train_positions": 530697,
+  "test_positions": 7517
+ },
+ {
+  "name": "cnn_big",
+  "params": 2981568,
+  "steps": 4659,
+  "epochs": 4.49,
+  "minutes": 150.0,
+  "threads": 4,
+  "top1": 0.41732073965677796,
+  "exp": 0.3221594914645294,
+  "train_positions": 530697,
+  "test_positions": 7517
+ },
+ {
+  "name": "former_hist",
+  "params": 1196544,
+  "steps": 12286,
+  "epochs": 11.85,
+  "minutes": 150.0,
+  "threads": 4,
+  "top1": 0.3981641612345351,
+  "exp": 0.2945130908839703,
+  "train_positions": 530697,
+  "test_positions": 7517
+ },
+ {
+  "name": "cnn",
+  "params": 457088,
+  "steps": 13950,
+  "epochs": 13.46,
+  "minutes": 150.0,
+  "threads": 4,
+  "top1": 0.3853931089530398,
+  "exp": 0.3054910070864114,
+  "train_positions": 530697,
+  "test_positions": 7517
+ },
+ {
+  "name": "stockfish_d10",
+  "top1": 0.374,
+  "exp": null,
+  "params": null,
+  "test_positions": 2000
+ },
+ {
+  "name": "mlp",
+  "params": 4429312,
+  "steps": 70532,
+  "epochs": 68.05,
+  "minutes": 150.0,
+  "threads": 4,
+  "top1": 0.300119728615139,
+  "exp": 0.25131563361978476,
+  "train_positions": 530697,
+  "test_positions": 7517
+ },
+ {
+  "name": "grid",
+  "params": 3791872,
+  "steps": 112276,
+  "epochs": 108.32,
+  "minutes": 150.0,
+  "threads": 4,
+  "top1": 0.24996674205135028,
+  "exp": 0.19774267276075272,
+  "train_positions": 530697,
+  "test_positions": 7517
+ }
+]
