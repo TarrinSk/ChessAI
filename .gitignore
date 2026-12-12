@@ -1,0 +1,4 @@
+data/
+/*.pt
+/*.json
+__pycache__/

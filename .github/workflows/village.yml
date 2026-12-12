@@ -1,0 +1,91 @@
+name: Village training
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Villagers to train (comma-separated): mlp,grid,cnn,cnn_big,former,former_hist"
+        default: "mlp,grid,cnn,cnn_big,former,former_hist"
+      minutes:
+        description: "Training minutes per villager (max ~330)"
+        default: "150"
+      test_days:
+        description: "Most recent days held out as the test set"
+        default: "28"
+
+permissions:
+  contents: write
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install chess numpy
+      - run: python village/fetch.py MrTazz16
+      - run: python village/prep.py MrTazz16
+        env: { TEST_DAYS: "${{ inputs.test_days }}" }
+      - uses: actions/upload-artifact@v4
+        with: { name: data, path: "data/*.npz\ndata/test_meta.json", retention-days: 7 }
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      models: ${{ steps.m.outputs.models }}
+    steps:
+      - id: m
+        run: echo "models=$(echo '${{ inputs.models }}' | python3 -c 'import sys,json;print(json.dumps([m.strip() for m in sys.stdin.read().split(",") if m.strip()]))')" >> "$GITHUB_OUTPUT"
+
+  train:
+    needs: [data, plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.plan.outputs.models) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: data, path: data }
+      - run: nproc && python village/train.py --model ${{ matrix.model }} --minutes ${{ inputs.minutes }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "villager-${{ matrix.model }}", path: "${{ matrix.model }}.json\n${{ matrix.model }}.pt", retention-days: 30 }
+
+  stockfish:
+    needs: [data]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install chess numpy
+      - uses: actions/download-artifact@v4
+        with: { name: data, path: data }
+      - run: python village/stockfish_baseline.py /usr/games/stockfish
+      - uses: actions/upload-artifact@v4
+        with: { name: villager-stockfish, path: stockfish_d10.json }
+
+  report:
+    needs: [train, stockfish]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "villager-*", path: incoming, merge-multiple: true }
+      - run: |
+          mkdir -p results
+          cp incoming/*.json results/ 2>/dev/null || true
+          python3 village/leaderboard.py
+          git config user.name "village-bot"
+          git config user.email "village-bot@users.noreply.github.com"
+          git add results
+          git commit -m "Village results $(date -u +%F)" || echo "nothing to commit"
+          git push
