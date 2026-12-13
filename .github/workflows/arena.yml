@@ -1,0 +1,52 @@
+name: Arena and analysis
+
+on:
+  workflow_dispatch:
+    inputs:
+      games: { description: "Games per pairing per colour", default: "2" }
+      run_first: { description: "Run with mlp, grid, cnn, former_hist", default: "48984088518" }
+      run_long: { description: "Run with the 330-minute former and cnn_big", default: "49022207009" }
+      run_new: { description: "Run with nca, goodday and features", default: "49024119057" }
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  arena:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: python village/fetch.py MrTazz16 && python village/prep.py MrTazz16
+        env: { TEST_DAYS: "29" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "villager-*", path: w1, merge-multiple: true, run-id: "${{ inputs.run_first }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "villager-*", path: w2, merge-multiple: true, run-id: "${{ inputs.run_long }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "villager-*", path: w3, merge-multiple: true, run-id: "${{ inputs.run_new }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: features, path: data, run-id: "${{ inputs.run_new }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Assemble weights
+        run: |
+          mkdir -p weights
+          for m in mlp grid cnn former_hist; do cp w1/$m.pt weights/ || true; done
+          cp w2/former.pt weights/former_330min.pt; cp w2/cnn_big.pt weights/cnn_big_330min.pt
+          for m in nca goodday; do cp w3/$m.pt weights/ || true; done
+          ls -la weights
+      - name: Feature villagers (with saved policies)
+        run: for a in irl irl_engine kan_add kan_deep pso ga es; do python village/feature_villagers.py --algo $a --iters 400 && mv $a.json results/; done
+      - run: python village/analyze.py
+      - run: python village/arena.py --games ${{ inputs.games }} --engine /usr/games/stockfish
+      - name: Commit
+        run: |
+          python3 village/leaderboard.py
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3; do
+            git add results arena models && (git commit -qm "Arena and analysis $(date -u +%F)" || true)
+            git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 5
+          done

@@ -55,6 +55,8 @@ if args.algo in ("irl", "irl_engine", "kan_add", "kan_deep"):
     with torch.no_grad():
         res["top1"], res["exp"] = metrics(model(Zt[teI]).squeeze(-1), teI)
         res["params"] = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        res["policy"] = {"kind": "linear" if args.algo.startswith("irl") else args.algo, "cols": cols, "mu": mu[cols].tolist(), "sd": sd[cols].tolist(),
+                         "state": {k: v.tolist() for k, v in model.state_dict().items()}}
         if args.algo.startswith("irl"):  # reward weight per standard deviation of each feature = the player's values
             w = model.weight[0].tolist(); res["values"] = sorted(([names[c], round(v, 3)] for c, v in zip(cols, w)), key=lambda t: -abs(t[1]))
         if args.algo == "kan_add":
@@ -103,6 +105,7 @@ else:  # population methods over a policy with a hard window and a slip mixture 
             th = th + lr / (n * sigma) * eps.T @ f; hist.append(round(float(fit(th)), 4))
         best = th
     p = policy(best, idx_te); res["top1"] = float((p.argmax(1) == Y[idx_te]).mean()); res["exp"] = float(p[np.arange(len(idx_te)), Y[idx_te]].mean())
+    res["policy"] = {"kind": "swarm", "cols": cols, "mu": mu[cols].tolist(), "sd": sd[cols].tolist(), "theta": [float(v) for v in best]}
     res["params"] = int(D); res["log"] = hist[::max(1, len(hist) // 50)]
     res["knobs"] = {"window_pawns": round(math.exp(best[nf]), 3), "slip_rate": round(1 / (1 + math.exp(-best[nf + 1])), 4),
                     "weights": {names[c]: round(float(v), 3) for c, v in zip(cols, best[:nf])}}
