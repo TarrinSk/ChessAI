@@ -1,0 +1,29 @@
+name: Collect results from another run
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: "Run ID whose villager-* artifacts to add to the leaderboard", required: true }
+      suffix: { description: "Suffix added to each villager's name (e.g. _long)", default: "" }
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "villager-*", path: incoming, merge-multiple: true, run-id: "${{ inputs.run_id }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: |
+          python3 - <<'PY'
+          import glob, json, os
+          for f in glob.glob("incoming/*.json"):
+              d = json.load(open(f)); d["name"] += "${{ inputs.suffix }}"
+              json.dump(d, open(f"results/{d['name']}.json", "w"))
+          PY
+          python3 village/leaderboard.py
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          git add results && git commit -qm "Collect results from run ${{ inputs.run_id }}" && git push -q origin HEAD:main
