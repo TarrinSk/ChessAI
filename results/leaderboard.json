@@ -1,5 +1,17 @@
 [
  {
+  "name": "former_330min",
+  "params": 573056,
+  "steps": 14149,
+  "epochs": 13.65,
+  "minutes": 330.0,
+  "threads": 4,
+  "top1": 0.46587343096234307,
+  "exp": 0.3519342394553468,
+  "train_positions": 530697,
+  "test_positions": 7648
+ },
+ {
   "name": "former",
   "params": 573056,
   "steps": 6636,
@@ -10,6 +22,18 @@
   "exp": 0.29427923172319825,
   "train_positions": 530697,
   "test_positions": 7517
+ },
+ {
+  "name": "cnn_big_330min",
+  "params": 2981568,
+  "steps": 7191,
+  "epochs": 6.94,
+  "minutes": 330.0,
+  "threads": 4,
+  "top1": 0.4178870292887029,
+  "exp": 0.3401757922631427,
+  "train_positions": 530697,
+  "test_positions": 7648
  },
  {
   "name": "cnn_big",
@@ -2648,6 +2672,13 @@
  {
   "name": "stockfish_d10",
   "top1": 0.374,
+  "exp": null,
+  "params": null,
+  "test_positions": 2000
+ },
+ {
+  "name": "stockfish_d10_330min",
+  "top1": 0.363,
   "exp": null,
   "params": null,
   "test_positions": 2000

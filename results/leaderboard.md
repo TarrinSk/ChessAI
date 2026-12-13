@@ -1,10 +1,12 @@
 # Village leaderboard
 
-Updated 2026-12-12 23:17 UTC. Move-matching on the last 4 weeks of games (after ply 10).
+Updated 2026-12-13 08:27 UTC. Move-matching on the last 4 weeks of games (after ply 10).
 
 | Villager | Top-1 match | Expected | Weights | Passes over data |
 |---|---|---|---|---|
+| former_330min | 46.6% | 35.2% | 573,056 | 13.65 |
 | former | 41.9% | 29.4% | 573,056 | 6.4 |
+| cnn_big_330min | 41.8% | 34.0% | 2,981,568 | 6.94 |
 | cnn_big | 41.7% | 32.2% | 2,981,568 | 4.49 |
 | kan_add | 41.1% | 27.1% | 253 |  |
 | ga | 40.5% | 26.5% | 25 |  |
@@ -16,6 +18,7 @@ Updated 2026-12-12 23:17 UTC. Move-matching on the last 4 weeks of games (after 
 | cnn | 38.5% | 30.5% | 457,088 | 13.46 |
 | kan_deep | 37.8% | 27.6% | 2,112 |  |
 | stockfish_d10 | 37.4% |  |  |  |
+| stockfish_d10_330min | 36.3% |  |  |  |
 | nca | 32.0% | 22.3% | 50,176 | 12.05 |
 | irl | 30.3% | 17.4% | 11 |  |
 | mlp | 30.0% | 25.1% | 4,429,312 | 68.05 |
