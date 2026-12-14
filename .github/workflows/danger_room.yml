@@ -1,0 +1,38 @@
+name: Danger Room puzzles
+
+on:
+  workflow_dispatch:
+    inputs:
+      days: { description: "Look back this many days", default: "180" }
+      max: { description: "Number of puzzles", default: "240" }
+      danger_run: { description: "Run holding the danger-model artifact", default: "49242484352" }
+      former_run: { description: "Run holding the transformer", default: "49284671912" }
+      former_artifact: { description: "Transformer artifact name", default: "villager-tazz_long_former" }
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  room:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: python village/fetch.py MrTazz16
+      - uses: actions/download-artifact@v4
+        with: { name: danger-model, path: wd, run-id: "${{ inputs.danger_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ inputs.former_artifact }}", path: wf, run-id: "${{ inputs.former_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: mkdir -p weights && cp wd/danger_full.pt weights/ && cp wf/*.pt weights/former.pt
+      - run: python village/danger_room.py /usr/games/stockfish 2>&1 | grep -v "null moves"
+        env: { DAYS: "${{ inputs.days }}", MAX: "${{ inputs.max }}" }
+      - run: |
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git add puzzles/danger_room.json && (git commit -qm "Danger Room puzzles $(date -u +%F)" || true)
+            git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 7
+          done
