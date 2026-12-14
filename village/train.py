@@ -14,6 +14,8 @@ ap.add_argument("--minutes", type=float, default=120)
 ap.add_argument("--threads", type=int, default=os.cpu_count())
 ap.add_argument("--batch", type=int, default=512)
 ap.add_argument("--lr", type=float, default=1e-3)
+ap.add_argument("--init", default="", help="warm-start from these weights")
+ap.add_argument("--out", default="", help="output name (default: model)")
 args = ap.parse_args()
 torch.set_num_threads(args.threads); torch.manual_seed(0)
 
@@ -42,9 +44,15 @@ def evaluate(m, cond=None):
     m.train(); return t1 / len(Xte), ea / len(Xte)
 
 
-m = MODELS[args.model](); opt = torch.optim.AdamW(m.parameters(), lr=args.lr, weight_decay=1e-4)
+m = MODELS[args.model]()
+OUT = args.out or args.model
+start = None
+if args.init:
+    m.load_state_dict(torch.load(args.init)); start = evaluate(m); print("warm start", start, flush=True)
+opt = torch.optim.AdamW(m.parameters(), lr=args.lr, weight_decay=1e-4)
 n, B, budget = len(Xtr), args.batch, args.minutes * 60
-t0, step, log, best = time.time(), 0, [], (0, 0)
+t0, step, log, best = time.time(), 0, [], (start or (0, 0))
+if start: torch.save(m.state_dict(), f"{OUT}.pt")
 while time.time() - t0 < budget:
     perm = torch.randperm(n)
     for i in range(0, n - B, B):
@@ -55,16 +63,16 @@ while time.time() - t0 < budget:
         if step % 500 == 0:
             a = evaluate(m); log.append([round(time.time() - t0), step, round(loss.item(), 3), round(a[0], 4), round(a[1], 4)])
             print(args.model, log[-1], flush=True)
-            if a[0] > best[0]: best = a; torch.save(m.state_dict(), f"{args.model}.pt")
+            if a[0] > best[0]: best = a; torch.save(m.state_dict(), f"{OUT}.pt")
         if time.time() - t0 > budget: break
 a = evaluate(m)
-if a[0] > best[0]: best = a; torch.save(m.state_dict(), f"{args.model}.pt")
-res = {"name": args.model, "params": sum(p.numel() for p in m.parameters()), "steps": step,
+if a[0] > best[0]: best = a; torch.save(m.state_dict(), f"{OUT}.pt")
+res = {"name": OUT, "arch": args.model, "init": args.init or None, "warm_start": start, "params": sum(p.numel() for p in m.parameters()), "steps": step,
        "epochs": round(step * B / n, 2), "minutes": args.minutes, "threads": args.threads,
        "top1": best[0], "exp": best[1], "train_positions": n, "test_positions": len(Xte), "log": log}
 if args.model == "goodday":  # where does winning-Tarrin play differently from losing-Tarrin?
     import chess
-    m.load_state_dict(torch.load(f"{args.model}.pt")); m.eval()
+    m.load_state_dict(torch.load(f"{OUT}.pt")); m.eval()
     res["top1_if_told_win"] = evaluate(m, 2)[0]; res["top1_if_told_loss"] = evaluate(m, 0)[0]
     with torch.no_grad():
         lw, ll = [], []
@@ -84,5 +92,5 @@ if args.model == "goodday":  # where does winning-Tarrin play differently from l
         ex.append({"fen": fen, "win": san(fen, pw[r].argmax()), "loss": san(fen, pl[r].argmax()), "played": san(fen, Yte[r]),
                    "p_win": round(pw[r].max().item(), 3), "p_loss": round(pl[r].max().item(), 3)})
     res["examples"] = ex
-json.dump(res, open(f"{args.model}.json", "w"))
+json.dump(res, open(f"{OUT}.json", "w"))
 print("DONE", args.model, best, flush=True)

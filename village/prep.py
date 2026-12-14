@@ -14,6 +14,8 @@ import chess, chess.pgn, numpy as np
 USER = (sys.argv[1] if len(sys.argv) > 1 else "MrTazz16").lower()
 TEST_DAYS = int(os.environ.get("TEST_DAYS", "28"))
 TEST_FROM = int(time.time()) - TEST_DAYS * 86400
+MAX_TRAIN_POS = int(os.environ.get("MAX_TRAIN_POS", "0"))   # keep only the newest games up to this many positions
+MAX_TEST_POS = int(os.environ.get("MAX_TEST_POS", "0"))
 PIECE = {(t, own): i for i, (t, own) in enumerate([(t, o) for o in (True, False) for t in range(1, 7)])}
 
 
@@ -56,7 +58,7 @@ def game(g):
                 if test:
                     L.append([idx(mm, us) for mm in b.legal_moves])
             hist.append(m); b.push(m)
-        return test, X, Y, H, P, L, F, U, Q, R
+        return test, X, Y, H, P, L, F, U, Q, R, g["end_time"]
     except Exception:
         return None
 
@@ -66,7 +68,15 @@ if __name__ == "__main__":
     with Pool(os.cpu_count()) as pool:
         rows = [r for r in pool.map(game, games, chunksize=50) if r and r[1]]
     for test in (False, True):
-        rs = [r for r in rows if r[0] == test]
+        rs = sorted((r for r in rows if r[0] == test), key=lambda r: -r[10])
+        cap = MAX_TEST_POS if test else MAX_TRAIN_POS
+        if cap:
+            keep, tot = [], 0
+            for r in rs:
+                if tot >= cap: break
+                keep.append(r); tot += len(r[1])
+            rs = keep
+        print("test" if test else "train", len(rs), "games", sum(len(r[1]) for r in rs), "positions", flush=True)
         name = "test" if test else "train"
         np.savez_compressed(f"data/{name}.npz",
                             X=np.concatenate([np.array(r[1]) for r in rs]),

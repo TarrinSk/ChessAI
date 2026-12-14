@@ -1,0 +1,100 @@
+name: Player model
+
+# Train villagers on any Chess.com player's games, optionally warm-starting from an earlier run.
+on:
+  workflow_dispatch:
+    inputs:
+      player: { description: "Chess.com username", default: "MrTazz16" }
+      tag: { description: "Name for this experiment (results go to results/<tag>/)", default: "tazz_long" }
+      models: { description: "Comma-separated network villagers", default: "former" }
+      minutes: { description: "Training minutes per model (max ~330)", default: "330" }
+      lr: { description: "Peak learning rate", default: "0.001" }
+      init_run: { description: "Run id to warm-start from (its villager-<model> artifact); blank = from scratch", default: "" }
+      test_days: { description: "Most recent days held out", default: "28" }
+      max_train_pos: { description: "Keep only the newest training positions, up to this many (0 = all)", default: "0" }
+      max_test_pos: { description: "Cap on test positions (0 = all)", default: "0" }
+      stockfish: { description: "Also measure Stockfish on the same test (yes/no)", default: "no" }
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      models: ${{ steps.m.outputs.models }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install chess numpy
+      - run: python village/fetch.py "${{ inputs.player }}"
+      - run: python village/prep.py "${{ inputs.player }}"
+        env:
+          TEST_DAYS: "${{ inputs.test_days }}"
+          MAX_TRAIN_POS: "${{ inputs.max_train_pos }}"
+          MAX_TEST_POS: "${{ inputs.max_test_pos }}"
+      - id: m
+        shell: python
+        run: |
+          import json, os
+          v = [x.strip() for x in """${{ inputs.models }}""".split(",") if x.strip()]
+          open(os.environ["GITHUB_OUTPUT"], "a").write(f"models={json.dumps(v)}\n")
+      - uses: actions/upload-artifact@v4
+        with: { name: "data-${{ inputs.tag }}", path: "data/*.npz\ndata/*_meta.json", retention-days: 14 }
+
+  nets:
+    needs: data
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy: { fail-fast: false, matrix: { model: "${{ fromJSON(needs.data.outputs.models) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: "data-${{ inputs.tag }}", path: data }
+      - if: inputs.init_run != ''
+        uses: actions/download-artifact@v4
+        with: { name: "villager-${{ matrix.model }}", path: init, run-id: "${{ inputs.init_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: |
+          INIT=""; [ -n "${{ inputs.init_run }}" ] && INIT="--init init/${{ matrix.model }}.pt"
+          python village/train.py --model ${{ matrix.model }} --minutes ${{ inputs.minutes }} --lr ${{ inputs.lr }} --out ${{ inputs.tag }}_${{ matrix.model }} $INIT
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "villager-${{ inputs.tag }}_${{ matrix.model }}", path: "${{ inputs.tag }}_${{ matrix.model }}.json\n${{ inputs.tag }}_${{ matrix.model }}.pt", retention-days: 30 }
+
+  stockfish:
+    needs: data
+    if: inputs.stockfish == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install chess numpy
+      - uses: actions/download-artifact@v4
+        with: { name: "data-${{ inputs.tag }}", path: data }
+      - run: python village/stockfish_baseline.py /usr/games/stockfish && mv stockfish_d10.json ${{ inputs.tag }}_stockfish_d10.json
+      - uses: actions/upload-artifact@v4
+        with: { name: "villager-${{ inputs.tag }}_stockfish", path: "${{ inputs.tag }}_stockfish_d10.json" }
+
+  report:
+    needs: [nets, stockfish]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "villager-${{ inputs.tag }}_*", path: out, merge-multiple: true }
+      - run: |
+          mkdir -p results/${{ inputs.tag }} && cp out/*.json results/${{ inputs.tag }}/ || true
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -q origin main
+            git add results && (git commit -qm "Player results: ${{ inputs.tag }}" || true)
+            git push -q origin HEAD:main && break || sleep 7
+          done
