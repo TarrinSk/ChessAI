@@ -1,0 +1,87 @@
+name: Maelstrom
+
+# Pre-train the transformer on the player plus hundreds of rating neighbours, then fine-tune on the player.
+on:
+  workflow_dispatch:
+    inputs:
+      player: { description: "Chess.com username", default: "MrTazz16" }
+      n_opp: { description: "Opponents to gather", default: "700" }
+      per: { description: "Games per opponent", default: "250" }
+      pre_minutes: { description: "Pre-training minutes", default: "300" }
+      fine_minutes: { description: "Fine-tuning minutes", default: "150" }
+      test_days: { description: "Most recent days held out", default: "28" }
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install chess numpy
+      - run: python village/fetch.py "${{ inputs.player }}"
+      - run: python village/prep.py "${{ inputs.player }}"
+        env: { TEST_DAYS: "${{ inputs.test_days }}" }
+      - run: python village/corpus.py "${{ inputs.player }}"
+        env: { N_OPP: "${{ inputs.n_opp }}", PER: "${{ inputs.per }}", TEST_DAYS: "${{ inputs.test_days }}", PYTHONPATH: "village" }
+      - uses: actions/upload-artifact@v4
+        with: { name: data-maelstrom, path: "data/*.npz\ndata/*_meta.json\ndata/players.json", retention-days: 14 }
+
+  pre:
+    needs: data
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: data-maelstrom, path: data }
+      - run: python village/train_maelstrom.py --stage pre --minutes ${{ inputs.pre_minutes }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: maelstrom-pre, path: "maelstrom_pre.json\nmaelstrom_pre.pt", retention-days: 30 }
+
+  fine:
+    needs: pre
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: data-maelstrom, path: data }
+      - uses: actions/download-artifact@v4
+        with: { name: maelstrom-pre, path: . }
+      - run: python village/train_maelstrom.py --stage fine --minutes ${{ inputs.fine_minutes }} --lr 0.0003 --init maelstrom_pre.pt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: maelstrom-fine, path: "maelstrom_fine.json\nmaelstrom_fine.pt\nmaelstrom_former.pt", retention-days: 30 }
+
+  report:
+    needs: [pre, fine]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "maelstrom-*", path: out, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: data-maelstrom, path: d }
+      - run: |
+          mkdir -p results/maelstrom && cp out/*.json results/maelstrom/ || true
+          cp d/players.json results/maelstrom/players_raw.json || true
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git pull --rebase -q origin main
+            git add results && (git commit -qm "Maelstrom results" || true)
+            git push -q origin HEAD:main && break || sleep 7
+          done
