@@ -1,0 +1,20 @@
+name: Mistake fingerprints
+on:
+  workflow_dispatch:
+    inputs:
+      games: { default: "60" }
+permissions: { contents: write }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: python village/mistakes.py /usr/games/stockfish 2>&1 | grep -v "null moves"
+        env: { GAMES: "${{ inputs.games }}" }
+      - run: |
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do git add results/mistakes.json && (git commit -qm "Mistake fingerprints" || true); git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 7; done
