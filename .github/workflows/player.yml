@@ -13,6 +13,7 @@ on:
       test_days: { description: "Most recent days held out", default: "28" }
       max_train_pos: { description: "Keep only the newest training positions, up to this many (0 = all)", default: "0" }
       max_test_pos: { description: "Cap on test positions (0 = all)", default: "0" }
+      max_games: { description: "Fetch only the newest games, up to this many (0 = all)", default: "0" }
       stockfish: { description: "Also measure Stockfish on the same test (yes/no)", default: "no" }
 
 permissions:
@@ -31,6 +32,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install chess numpy
       - run: python village/fetch.py "${{ inputs.player }}"
+        env: { MAX_GAMES: "${{ inputs.max_games }}" }
       - run: python village/prep.py "${{ inputs.player }}"
         env:
           TEST_DAYS: "${{ inputs.test_days }}"
