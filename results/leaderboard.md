@@ -1,6 +1,6 @@
 # Village leaderboard
 
-Updated 2026-12-13 08:27 UTC. Move-matching on the last 4 weeks of games (after ply 10).
+Updated 2026-12-14 09:39 UTC. Move-matching on the last 4 weeks of games (after ply 10).
 
 | Villager | Top-1 match | Expected | Weights | Passes over data |
 |---|---|---|---|---|
