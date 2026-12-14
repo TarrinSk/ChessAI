@@ -1,6 +1,6 @@
 """Collect results/*.json into results/leaderboard.md."""
 import glob, json, time
-rows = sorted((json.load(open(f)) for f in glob.glob("results/*.json") if not f.endswith("leaderboard.json")), key=lambda r: -r["top1"])
+rows = sorted((d for d in (json.load(open(f)) for f in glob.glob("results/*.json") if not f.endswith(("leaderboard.json", "analysis.json"))) if isinstance(d, dict) and "top1" in d), key=lambda r: -r["top1"])
 lines = [f"# Village leaderboard\n\nUpdated {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Move-matching on the last 4 weeks of games (after ply 10).\n",
          "| Villager | Top-1 match | Expected | Weights | Passes over data |", "|---|---|---|---|---|"]
 for r in rows:
