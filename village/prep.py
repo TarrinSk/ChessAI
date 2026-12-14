@@ -65,6 +65,11 @@ def game(g):
 
 if __name__ == "__main__":
     games = json.load(open("data/games.json"))
+    if MAX_TRAIN_POS:  # pre-trim to the newest games so huge histories fit in memory (exact cap applied below)
+        games.sort(key=lambda g: -g.get("end_time", 0))
+        test_g = [g for g in games if g.get("end_time", 0) >= TEST_FROM]
+        games = test_g + [g for g in games if g.get("end_time", 0) < TEST_FROM][:MAX_TRAIN_POS // 12]
+        print("pre-trimmed to", len(games), "games", flush=True)
     with Pool(os.cpu_count()) as pool:
         rows = [r for r in pool.map(game, games, chunksize=50) if r and r[1]]
     for test in (False, True):
