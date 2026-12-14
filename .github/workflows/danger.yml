@@ -1,0 +1,37 @@
+name: Danger meter and puzzles
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: { description: "Training minutes for the danger models", default: "90" }
+      since: { description: "Use games ending after this unix time (default 2023-01-01)", default: "1672531200" }
+      former_run: { description: "Run holding the transformer villager", default: "49022207009" }
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  danger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: python village/fetch.py MrTazz16
+      - run: python village/prep_danger.py /usr/games/stockfish
+        env: { SINCE: "${{ inputs.since }}", SF_DEPTH: "9", SAMPLE: "0.22", TEST_DAYS: "30" }
+      - uses: actions/download-artifact@v4
+        with: { name: villager-former, path: w, run-id: "${{ inputs.former_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: mkdir -p weights && cp w/former.pt weights/former_330min.pt
+      - run: python village/train_danger.py --minutes ${{ inputs.minutes }}
+      - uses: actions/upload-artifact@v4
+        with: { name: danger-model, path: danger_full.pt, retention-days: 30 }
+      - run: |
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3; do
+            git add results/danger.json puzzles && (git commit -qm "Danger meter and puzzles $(date -u +%F)" || true)
+            git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 5
+          done
