@@ -1,0 +1,26 @@
+name: Lumen trial set
+on:
+  workflow_dispatch:
+    inputs:
+      n: { default: "200" }
+      former_run: { default: "49284671912" }
+      former_artifact: { default: "villager-tazz_long_former" }
+permissions: { contents: write, actions: read }
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: python village/fetch.py MrTazz16
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ inputs.former_artifact }}", path: wf, run-id: "${{ inputs.former_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: mkdir -p weights && cp wf/*.pt weights/former.pt
+      - run: python village/lumen_trial.py /usr/games/stockfish
+        env: { N: "${{ inputs.n }}" }
+      - run: |
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do git add puzzles/lumen_trial.json && (git commit -qm "Lumen trial set" || true); git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 7; done
