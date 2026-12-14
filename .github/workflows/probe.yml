@@ -1,0 +1,14 @@
+name: Probe Chess.com
+on:
+  workflow_dispatch:
+    inputs:
+      player: { default: "hikaru" }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          UA="User-Agent: ChessAI village (github.com/TarrinSk/ChessAI)"
+          for u in "player/${{ inputs.player }}" "player/${{ inputs.player }}/games/archives" "player/${{ inputs.player }}/stats"; do
+            echo "== $u"; curl -s -H "$UA" -w "\nHTTP %{http_code}\n" "https://api.chess.com/pub/$u" | head -c 1500; echo
+          done
