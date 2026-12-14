@@ -1,0 +1,27 @@
+name: Form watch
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: { group: watch, cancel-in-progress: false }
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 village/watch.py --last
+        env: { NTFY_TOPIC: "lumen-tazz-ecf98ef2" }
+      - run: |
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          git add .watch/state.json
+          if ! git diff --cached --quiet; then
+            git commit -qm "watch: ping sent"
+            for i in 1 2 3; do git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 5; done
+          fi
