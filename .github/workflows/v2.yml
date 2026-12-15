@@ -1,0 +1,58 @@
+name: Village v2 (crowd labels + engine hints)
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: { default: "320" }
+      former_run: { default: "49284671912" }
+      former_artifact: { default: "villager-tazz_long_former" }
+permissions: { contents: write, actions: read }
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy: { fail-fast: false, matrix: { shard: [me, "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install chess numpy
+      - if: matrix.shard == 'me'
+        run: python village/fetch.py MrTazz16
+      - run: python village/label.py /usr/games/stockfish ${{ matrix.shard }}
+        env: { NSHARDS: "10" }
+      - uses: actions/upload-artifact@v4
+        with: { name: "label-${{ matrix.shard }}", path: "data/label_${{ matrix.shard }}.npz", retention-days: 30, compression-level: 0 }
+  train:
+    needs: label
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy: { fail-fast: false, matrix: { variant: [danger_board, danger_eval, danger_crowd, move_hint, move_hint_crowd] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { pattern: "label-*", path: data, merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { name: "${{ inputs.former_artifact }}", path: wf, run-id: "${{ inputs.former_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: mkdir -p weights && cp wf/*.pt weights/former.pt && ls -la data
+      - run: python village/train_v2.py --variant ${{ matrix.variant }} --minutes ${{ inputs.minutes }}
+        working-directory: .
+        env: { PYTHONPATH: village, TEST_DAYS: "28" }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "v2-${{ matrix.variant }}", path: "${{ matrix.variant }}.json\n${{ matrix.variant }}.pt", retention-days: 30 }
+  report:
+    needs: train
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "v2-*", path: out, merge-multiple: true }
+      - run: |
+          mkdir -p results/v2 && cp out/*.json results/v2/ || true
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin main; git add results && (git commit -qm "Village v2 results" || true); git push -q origin HEAD:main && break || sleep 7; done
