@@ -6,6 +6,7 @@ on:
       run_id: { description: "Run holding the trained villager", default: "49022207009" }
       villager: { description: "Artifact villager name", default: "former" }
       as: { description: "Exported file name", default: "former" }
+      artifact: { description: "Artifact name (default villager-<villager>)", default: "" }
 
 permissions:
   contents: write
@@ -20,7 +21,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install numpy torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
       - uses: actions/download-artifact@v4
-        with: { name: "villager-${{ inputs.villager }}", path: w, run-id: "${{ inputs.run_id }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+        with: { name: "${{ inputs.artifact || format('villager-{0}', inputs.villager) }}", path: w, run-id: "${{ inputs.run_id }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
       - run: python village/export.py w/${{ inputs.villager }}.pt ${{ inputs.as }}
       - run: |
           git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
