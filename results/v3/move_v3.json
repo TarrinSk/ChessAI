@@ -1,0 +1,1 @@
+{"variant": "move_hint", "minutes": 60.0, "test_positions": 1825, "train_positions_me": 256897, "warm_start": 0.5447, "engine_top1": 0.3825, "top1": 0.5447, "log": [[1597, 1000, 1.305, 0.5337], [3178, 2000, 1.167, 0.5386]], "name": "move_v3"}
