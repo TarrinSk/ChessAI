@@ -14,8 +14,8 @@ import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from models import Former
 
 ap = argparse.ArgumentParser(); ap.add_argument("--variant", required=True); ap.add_argument("--minutes", type=float, default=320)
-ap.add_argument("--pre_frac", type=float, default=0.6); ap.add_argument("--init", default="weights/former.pt")
-a = ap.parse_args(); torch.set_num_threads(os.cpu_count()); torch.manual_seed(0); rng = np.random.default_rng(0)
+ap.add_argument("--pre_frac", type=float, default=0.6); ap.add_argument("--init", default="weights/former.pt"); ap.add_argument("--out", default="")
+a = ap.parse_args(); OUT = a.out or a.variant; torch.set_num_threads(os.cpu_count()); torch.manual_seed(0); rng = np.random.default_rng(0)
 TEST_FROM = time.time() - int(os.environ.get("TEST_DAYS", "28")) * 86400
 
 def load(files):
@@ -52,9 +52,10 @@ if a.variant.startswith("danger"):
         dec = [float(y[np.argsort(p)[int(len(p) * q / 10):int(len(p) * (q + 1) / 10)]].mean()) for q in range(10)]
         return {"auc": round(auc(p, y), 4), "p10": round(float(y[top].mean()), 4), "base": round(float(y.mean()), 4), "deciles": [round(d, 4) for d in dec]}
     m = Danger(); log = []
+    if os.environ.get("DANGER_INIT"): m.load_state_dict(torch.load(os.environ["DANGER_INIT"], map_location="cpu")); res["warm_start"] = evaluate(m); print("warm start", res["warm_start"], flush=True)
     def train(X, S, Y, minutes, lr):
         opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-4); pw = torch.tensor((1 - Y.mean()) / Y.mean()).clamp(max=12)
-        end = time.time() + minutes * 60; step = 0; best = (0, None)
+        end = time.time() + minutes * 60; step = 0; r0 = evaluate(m)["auc"]; best = (r0, {k: v.clone() for k, v in m.state_dict().items()})
         while time.time() < end:
             for j in torch.randperm(len(Y)).split(512):
                 if len(j) < 64: continue
@@ -77,11 +78,13 @@ if a.variant.startswith("danger"):
         train(Xm, Sm, Ym, a.minutes * (1 - a.pre_frac), 3e-4)
     else:
         train(Xm, Sm, Ym, a.minutes, 1e-3)
-    res.update(evaluate(m)); res["log"] = log; torch.save(m.state_dict(), f"{a.variant}.pt")
+    res.update(evaluate(m)); res["log"] = log; torch.save(m.state_dict(), f"{OUT}.pt")
 
 else:  # move models with the engine hint
     m = Former(128, 4); sd = torch.load(a.init, map_location="cpu"); w = sd["e.weight"]
-    m.e = nn.Linear(16, 128); sd["e.weight"] = torch.cat([w, torch.zeros(w.shape[0], 2)], 1); m.load_state_dict(sd)
+    m.e = nn.Linear(16, 128)
+    if w.shape[1] == 14: sd["e.weight"] = torch.cat([w, torch.zeros(w.shape[0], 2)], 1)  # 14-plane model: add the two hint planes
+    m.load_state_dict(sd)
     def feats(X, B): return torch.cat([unpack(X), sq_planes(B)], 1)
     raw = np.load("data/label_me.npz"); lgm = np.zeros((len(me["Y"]), 512), np.uint8); lgm[raw["LGI"]] = raw["LGM"]
     test = test & (lgm.sum(1) > 0); res["test_positions"] = int(test.sum())
@@ -98,7 +101,7 @@ else:  # move models with the engine hint
     res["warm_start"] = evaluate(m); res["engine_top1"] = round(float((me["B"][test] == me["Y"][test]).mean()), 4); print("warm start", res["warm_start"], "engine", res["engine_top1"], flush=True)
     log = []
     def train(X, B, Y, minutes, lr):
-        opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-4); end = time.time() + minutes * 60; step = 0; best = (0, None)
+        opt = torch.optim.AdamW(m.parameters(), lr=lr, weight_decay=1e-4); end = time.time() + minutes * 60; step = 0; best = (evaluate(m), {k: v.clone() for k, v in m.state_dict().items()})
         Yt_ = torch.tensor(Y.astype(np.int64))
         while time.time() < end:
             for j in torch.randperm(len(Y)).split(512):
@@ -118,6 +121,6 @@ else:  # move models with the engine hint
         train(me["X"][train_me], me["B"][train_me], me["Y"][train_me], a.minutes * (1 - a.pre_frac), 2e-4)
     else:
         train(me["X"][train_me], me["B"][train_me], me["Y"][train_me], a.minutes, 3e-4)
-    res["top1"] = evaluate(m); res["log"] = log; torch.save(m.state_dict(), f"{a.variant}.pt")
+    res["top1"] = evaluate(m); res["log"] = log; torch.save(m.state_dict(), f"{OUT}.pt")
 
-json.dump(res, open(f"{a.variant}.json", "w")); print("DONE", {k: v for k, v in res.items() if k != "log"}, flush=True)
+res["name"] = OUT; json.dump(res, open(f"{OUT}.json", "w")); print("DONE", {k: v for k, v in res.items() if k != "log"}, flush=True)

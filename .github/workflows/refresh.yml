@@ -1,0 +1,73 @@
+name: Refresh with new games
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: { default: "60" }
+      v2_run: { default: "49586914466" }
+permissions: { contents: write, actions: read }
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install chess numpy
+      - run: python village/fetch.py MrTazz16
+      - run: python village/label.py /usr/games/stockfish me
+      - uses: actions/upload-artifact@v4
+        with: { name: label-me-v3, path: data/label_me.npz, retention-days: 30, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: games-v3, path: data/games.json, retention-days: 7 }
+  train:
+    needs: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { job: [move, danger] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: label-me-v3, path: data }
+      - uses: actions/download-artifact@v4
+        with: { name: "v2-${{ matrix.job == 'move' && 'move_hint_crowd' || 'danger_eval' }}", path: w, run-id: "${{ inputs.v2_run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - if: matrix.job == 'move'
+        run: python village/train_v2.py --variant move_hint --minutes ${{ inputs.minutes }} --init w/move_hint_crowd.pt --out move_v3
+        env: { PYTHONPATH: village, TEST_DAYS: "5" }
+      - if: matrix.job == 'danger'
+        run: python village/train_v2.py --variant danger_eval --minutes ${{ inputs.minutes }} --out danger_v3
+        env: { PYTHONPATH: village, TEST_DAYS: "30", DANGER_INIT: w/danger_eval.pt }
+      - uses: actions/upload-artifact@v4
+        with: { name: "v3-${{ matrix.job }}", path: "*_v3.json\n*_v3.pt", retention-days: 30 }
+  room:
+    needs: train
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: games-v3, path: data }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "v3-*", path: out, merge-multiple: true }
+      - run: mkdir -p weights && cp out/danger_v3.pt weights/danger_eval.pt && cp out/move_v3.pt weights/former.pt
+      - run: python village/danger_room.py /usr/games/stockfish 2>&1 | grep -v "null moves"
+        env: { PLAYER: mrtazz16, DAYS: "180", MAX: "240", MATES: "60" }
+      - name: Export the move model for the browser
+        run: |
+          python - <<'PY'
+          import json, torch, numpy as np
+          sd = torch.load("out/move_v3.pt", map_location="cpu"); man = {"arch": "former", "d": 128, "layers": 4, "heads": 4, "tensors": []}; buf = []; off = 0
+          for k, v in sd.items():
+              a = v.float().numpy().ravel(); man["tensors"].append({"name": k, "shape": list(v.shape), "offset": off}); buf.append(a); off += a.size
+          np.concatenate(buf).astype("<f4").tofile("models/former_v3.bin"); json.dump(man, open("models/former_v3.json", "w"))
+          PY
+      - run: |
+          mkdir -p results/v3 && cp out/*_v3.json results/v3/
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin main; git add results/v3 puzzles/danger_room.json models/former_v3.*; (git commit -qm "Refresh with new games: v3 models, Danger Room v3" || true); git push -q origin HEAD:main && break || sleep 7; done

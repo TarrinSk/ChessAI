@@ -23,11 +23,11 @@ VAL = {1: 1, 2: 3, 3: 3, 4: 5, 5: 9, 6: 0}
 NAME = {1: "pawn", 2: "knight", 3: "bishop", 4: "rook", 5: "queen", 6: "king"}
 
 
-class Danger(nn.Module):  # same as train_danger.py
-    def __init__(s, d=128, L=4, scalars=True):
+class Danger(nn.Module):  # train_danger.py (9 scalars) or train_v2.py danger_eval (10: + engine eval)
+    def __init__(s, d=128, L=4, scalars=True, ns=9):
         super().__init__(); s.sc = scalars; s.e = nn.Linear(14, d); s.pos = nn.Parameter(torch.randn(64, d) * .02)
         s.enc = nn.TransformerEncoder(nn.TransformerEncoderLayer(d, 4, 2 * d, 0.1, batch_first=True, norm_first=True), L, enable_nested_tensor=False)
-        s.head = nn.Sequential(nn.Linear(d + (9 if scalars else 0), 64), nn.ReLU(), nn.Linear(64, 1))
+        s.head = nn.Sequential(nn.Linear(d + (ns if scalars else 0), 64), nn.ReLU(), nn.Linear(64, 1))
     def forward(s, x, sc):
         z = s.enc(s.e(x.transpose(1, 2)) + s.pos).mean(1)
         return s.head(torch.cat([z, sc], 1) if s.sc else z).squeeze(-1)
@@ -62,6 +62,18 @@ def cp(sc, me): return sc.pov(me).score(mate_score=3000)
 
 
 # ---------- pass 2: quick loss check on candidates
+def evalrow(p):
+    """Engine eval (depth 8, mover's view) for the eval-aware danger meter; flags missed forced mates."""
+    b = chess.Board(p["fen"]); me = b.turn; i = E.analyse(b, chess.engine.Limit(depth=8)); s = i["score"].pov(me)
+    e = max(-1500, min(1500, s.score(mate_score=1500))); mate = None
+    if s.is_mate() and s.mate() > 0:
+        a = b.copy(); a.push(chess.Move.from_uci(p["move"]))
+        if not a.is_checkmate():
+            sa = E.analyse(a, chess.engine.Limit(depth=8))["score"].pov(me)
+            if not (sa.is_mate() and sa.mate() > 0): mate = s.mate()
+    return e, mate
+
+
 def quick(p):
     b = chess.Board(p["fen"]); me = b.turn; m = chess.Move.from_uci(p["move"]); L = chess.engine.Limit(depth=11)
     i = E.analyse(b, L); best = cp(i["score"], me); bm = i["pv"][0]
@@ -186,7 +198,15 @@ if __name__ == "__main__":
     games = [g for g in json.load(open("data/games.json")) if g.get("end_time", 0) >= time.time() - DAYS * 86400]
     with Pool(os.cpu_count()) as pool: rows = [r for rs in pool.map(positions, games, chunksize=8) for r in rs]
     print(len(games), "games", len(rows), "positions", round(time.time() - t0), "s", flush=True)
-    dm = Danger(); dm.load_state_dict(torch.load("weights/danger_full.pt", map_location="cpu")); dm.eval()
+    use_eval = os.path.exists("weights/danger_eval.pt")
+    if use_eval:
+        with Pool(os.cpu_count(), initializer=init) as pool: ev = pool.map(evalrow, rows, chunksize=64)
+        for r, (e, mate) in zip(rows, ev): r["s"] = r["s"] + [e / 1000]; r["missed_mate"] = mate
+        dm = Danger(ns=10); dm.load_state_dict(torch.load("weights/danger_eval.pt", map_location="cpu"))
+        print("evals done;", sum(1 for r in rows if r["missed_mate"]), "missed mates", round(time.time() - t0), "s", flush=True)
+    else:
+        dm = Danger(); dm.load_state_dict(torch.load("weights/danger_full.pt", map_location="cpu"))
+    dm.eval()
     X = torch.tensor(np.array([r["x"] for r in rows]), dtype=torch.float32); S = torch.tensor([r["s"] for r in rows], dtype=torch.float32)
     with torch.no_grad(): risk = torch.cat([torch.sigmoid(dm(X[i:i + 2048], S[i:i + 2048])) for i in range(0, len(rows), 2048)]).numpy()
     by = {}
@@ -204,13 +224,21 @@ if __name__ == "__main__":
             if sv: survived.append(max(sv, key=lambda c: c["risk"]))
     blunders.sort(key=lambda c: -c["risk"]); survived.sort(key=lambda c: -c["risk"])
     pick = blunders[:int(MAX * .75)] + survived[:MAX - min(len(blunders), int(MAX * .75))]
-    print(len(blunders), "games with a blunder,", len(survived), "survived;", len(pick), "puzzles", round(time.time() - t0), "s", flush=True)
+    have = {p["fen"] for p in pick}
+    mates = sorted((r for g in by.values() for r in g if r.get("missed_mate") and r["fen"] not in have), key=lambda r: -r["end"])[:int(os.environ.get("MATES", "60"))]
+    pick += mates
+    print(len(blunders), "games with a blunder,", len(survived), "survived,", len(mates), "missed mates;", len(pick), "puzzles", round(time.time() - t0), "s", flush=True)
     with Pool(os.cpu_count(), initializer=init) as pool: pick = pool.map(deep, pick, chunksize=2)
     # what the transformer villager expects him to play
-    fm = Former(128, 4); fm.load_state_dict(torch.load("weights/former.pt", map_location="cpu")); fm.eval()
+    sd = torch.load("weights/former.pt", map_location="cpu"); hinted = sd["e.weight"].shape[1] == 16
+    fm = Former(128, 4)
+    if hinted: fm.e = nn.Linear(16, 128)
+    fm.load_state_dict(sd); fm.eval()
     for i, p in enumerate(pick):
-        b = chess.Board(p["fen"]); ms = list(b.legal_moves)
-        with torch.no_grad(): lo = fm(torch.tensor(enc(b), dtype=torch.float32)[None], None)[0]
+        b = chess.Board(p["fen"]); ms = list(b.legal_moves); x = torch.tensor(enc(b), dtype=torch.float32)
+        if hinted:  # the engine-hint planes, from Stockfish's best move
+            h = torch.zeros(2, 64); bi = midx(chess.Move.from_uci(p["best"]), b.turn); h[0, bi // 64] = 1; h[1, bi % 64] = 1; x = torch.cat([x, h])
+        with torch.no_grad(): lo = fm(x[None], None)[0]
         pr = F.softmax(torch.stack([lo[midx(m, b.turn)] for m in ms]), 0); top = pr.topk(min(3, len(ms)))
         p["tazz"] = [[ms[j].uci(), b.san(ms[j]), round(float(v), 3)] for v, j in zip(top.values, top.indices)]
         p["tazzOnPlayed"] = round(float(pr[ms.index(chess.Move.from_uci(p["move"]))]), 3)
