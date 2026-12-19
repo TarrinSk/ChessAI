@@ -1,0 +1,36 @@
+name: Danger Room + export from a refresh run
+on:
+  workflow_dispatch:
+    inputs:
+      run: { default: "50479425324" }
+permissions: { contents: write, actions: read }
+jobs:
+  room:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y stockfish && pip install numpy chess torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - uses: actions/download-artifact@v4
+        with: { name: games-v3, path: data, run-id: "${{ inputs.run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "v3-*", path: out, merge-multiple: true, run-id: "${{ inputs.run }}", github-token: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: mkdir -p weights && cp out/danger_v3.pt weights/danger_eval.pt && cp out/move_v3.pt weights/former.pt
+      - run: python village/danger_room.py /usr/games/stockfish 2>&1 | grep -v "null moves"
+        env: { PLAYER: mrtazz16, DAYS: "180", MAX: "240", MATES: "60" }
+      - run: |
+          python - <<'PY'
+          import json, torch, numpy as np
+          sd = torch.load("out/move_v3.pt", map_location="cpu"); man = {"arch": "former", "d": 128, "layers": 4, "heads": 4, "tensors": []}; buf = []; off = 0
+          for k, v in sd.items():
+              a = v.float().numpy().ravel(); man["tensors"].append({"name": k, "shape": list(v.shape), "offset": off}); buf.append(a); off += a.size
+          np.concatenate(buf).astype("<f4").tofile("models/former_v3.bin"); json.dump(man, open("models/former_v3.json", "w"))
+          PY
+      - run: |
+          mkdir -p results/v3 && cp out/*_v3.json results/v3/
+          git config user.name "village-bot"; git config user.email "village-bot@users.noreply.github.com"
+          git add results/v3 puzzles/danger_room.json models/former_v3.bin models/former_v3.json
+          git commit -qm "Refresh with new games: v3 models, Danger Room v3"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin main && git push -q origin HEAD:main && break || sleep 7; done
